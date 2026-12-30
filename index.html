@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>車載動物警示語音接收器</title>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #0f172a; color: #f8fafc; padding: 20px; text-align: center; margin: 0; }
+    .card { background: #1e293b; max-width: 400px; margin: 30px auto; padding: 25px; border-radius: 16px; box-shadow: 0 10px 25px rgba(0,0,0,0.5); border: 1px solid #334155; }
+    h2 { color: #fbbf24; margin-top: 0; font-size: 20px; }
+    .status-box { background: #0f172a; border: 1px solid #475569; padding: 12px; border-radius: 8px; margin: 15px 0; font-size: 14px; color: #38bdf8; word-break: break-all; }
+    button { display: block; width: 100%; background: #2563eb; color: white; border: none; padding: 14px; border-radius: 10px; font-size: 16px; font-weight: bold; cursor: pointer; margin-top: 10px; transition: background 0.2s; }
+    button:active { background: #1d4ed8; }
+    .btn-test { background: #059669; }
+    .btn-test:active { background: #047857; }
+    .alert-banner { display: none; background: #dc2626; color: white; padding: 12px; border-radius: 8px; font-weight: bold; margin-top: 15px; animation: pulse 1s infinite; }
+    @keyframes pulse { 0% { opacity: 1; } 50% { opacity: 0.5; } 100% { opacity: 1; } }
+  </style>
+</head>
+<body>
+
+  <div class="card">
+    <h2>🚗 車載動物警示接收器 (iOS)</h2>
+    <div id="status" class="status-box">狀態：尚未連線車載 BLE</div>
+
+    <button id="connectBtn" onclick="connectBLE()">📡 連線車載 ESP32 並啟用語音</button>
+    <button class="btn-test" onclick="speakAlert('0001')">🔊 測試播報汽車藍牙語音</button>
+
+    <div id="alertBanner" class="alert-banner">⚠️ 警告：偵測到前方動物靠近！</div>
+  </div>
+
+  <script>
+    // 需與 ESP32 程式碼中的 UUID 完全一致
+    const SERVICE_UUID        = "4fa126b0-dcab-4743-9f96-22c64d304d92";
+    const CHARACTERISTIC_UUID = "bea55800-4328-444b-b0b8-206b677a284c";
+
+    let bleDevice = null;
+
+    // 語音播報核心函式 (呼叫 iOS 內建 Web Speech API)
+    function speakAlert(nodeId) {
+      const banner = document.getElementById('alertBanner');
+      banner.style.display = 'block';
+      setTimeout(() => { banner.style.display = 'none'; }, 4000);
+
+      // 設定播報文字內容
+      const text = `注意！前方路段 ${nodeId} 號警示燈偵測到動物靠近，請減速慢行！`;
+      const utterance = new SpeechSynthesisUtterance(text);
+      
+      utterance.lang = 'zh-TW'; // 繁體中文
+      utterance.rate = 1.0;     // 語速
+      utterance.pitch = 1.0;    // 音調
+      utterance.volume = 1.0;   // 音量最大
+
+      // 停止先前未播完的語音並立即播放
+      window.speechSynthesis.cancel();
+      window.speechSynthesis.speak(utterance);
+    }
+
+    // Web BLE 連線邏輯
+    async function connectBLE() {
+      const statusDiv = document.getElementById('status');
+      try {
+        statusDiv.innerText = "搜尋中... 請選擇 RoadAlert_Car_BLE";
+        
+        // 請求配對 BLE 裝置
+        bleDevice = await navigator.bluetooth.requestDevice({
+          filters: [{ name: 'RoadAlert_Car_BLE' }],
+          optionalServices: [SERVICE_UUID]
+        });
+
+        statusDiv.innerText = "連線中...";
+        const server = await bleDevice.gatt.connect();
+        const service = await server.getPrimaryService(SERVICE_UUID);
+        const characteristic = await service.getCharacteristic(CHARACTERISTIC_UUID);
+
+        // 訂閱 Notifications (當 ESP32 推播 ALERT 訊號時)
+        await characteristic.startNotifications();
+        characteristic.addEventListener('characteristicvaluechanged', handleNotifications);
+
+        statusDiv.innerHTML = "<b style='color:#4caf50;'>✅ 已成功連線至車載 BLE！語音監聽中...</b>";
+        document.getElementById('connectBtn').innerText = "✅ 監聽中 (點擊可重連)";
+
+        // 監聽斷線自動提示
+        bleDevice.addEventListener('gattserverdisconnected', onDisconnected);
+
+        // 初始化 iOS 語音播放權限
+        speakAlert('測試');
+
+      } catch (error) {
+        console.error(error);
+        statusDiv.innerText = "❌ 連線失敗: " + error.message;
+      }
+    }
+
+    // 接收 Notify 訊號處理
+    function handleNotifications(event) {
+      const value = new TextDecoder().decode(event.target.value);
+      console.log("收到 BLE 數據:", value);
+
+      // 當收到 "ALERT,0001" 格式時觸發語音
+      if (value.startsWith("ALERT")) {
+        const parts = value.split(",");
+        const nodeId = parts[1] || "0001";
+        speakAlert(nodeId);
+      }
+    }
+
+    function onDisconnected() {
+      document.getElementById('status').innerHTML = "<b style='color:#ef4444;'>⚠️ 藍牙已斷線，請重新點擊連線</b>";
+    }
+  </script>
+</body>
+</html>
